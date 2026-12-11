@@ -26,13 +26,31 @@ case "${1:-}" in
         test -s build/fixture.json
         tail -n 28 build/fixture-synth.log
         ;;
+    test)
+        # 产品 RTL 的三组波形自测（自检断言，失败返回非零）
+        set -- meter sched cap overlap
+        RTL="rtl/skid_fifo2.v rtl/meter_sync.v rtl/wash_engine.v rtl/pump_scheduler.v rtl/record_store.v rtl/wash_controller.v"
+        fail=0
+        for t in "$@"; do
+            echo "==== testbench: $t ===="
+            iverilog -g2005 -Irtl -Itb -o "build/tb_$t.vvp" $RTL "tb/tb_$t.v"
+            if vvp "build/tb_$t.vvp"; then
+                echo "---- $t PASSED"
+            else
+                echo "---- $t FAILED" >&2
+                fail=1
+            fi
+        done
+        exit "$fail"
+        ;;
     synth)
         shift
         top=${1:?top module required}
         shift
         test "$#" -ge 1
-        yosys -Q -p "read_verilog $*; hierarchy -check -top $top; proc; select -assert-none t:\$dlatch t:\$adlatch; synth -top $top; check -assert; write_json build/netlist.json" > build/synth.log
+        yosys -Q -p "read_verilog -Irtl $*; hierarchy -check -top $top; proc; select -assert-none t:\$dlatch t:\$adlatch; synth -top $top; check -assert; write_json build/netlist.json; stat" > build/synth.log
         test -s build/netlist.json
+        tail -n 30 build/synth.log
         ;;
-    *) echo 'Usage: sh run.sh replay normal|boundary; sh run.sh synth-fixture; sh run.sh synth TOP RTL...' >&2; exit 2 ;;
+    *) echo 'Usage: sh run.sh replay normal|boundary; sh run.sh synth-fixture; sh run.sh test; sh run.sh synth TOP RTL...' >&2; exit 2 ;;
 esac
